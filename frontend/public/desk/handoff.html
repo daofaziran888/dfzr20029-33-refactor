@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#166554" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23166554'/%3E%3Ctext x='8' y='12' font-size='10' text-anchor='middle' fill='white' font-family='sans-serif'%3EH%3C/text%3E%3C/svg%3E" />
+  <title>诊断移交协作台 · 网络舆情智能预警平台</title>
+  <link rel="stylesheet" href="./desk.css" />
+  <style>
+    .handoff-grid { display: grid; gap: 18px; }
+    .panel { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
+    .panel h2 { margin: 0 0 12px; font-size: 18px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+    .toolbar input, .toolbar select { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+    button.hbtn { padding: 8px 14px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; font: inherit; font-size: 14px; }
+    button.hbtn.secondary { background: #e7efec; color: var(--ink); }
+    button.hbtn.danger { background: #b42318; }
+    button.hbtn:disabled { opacity: .5; cursor: not-allowed; }
+    table.htable { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .htable th, .htable td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e3ece9; vertical-align: top; }
+    .htable code { background: #f1f5f1; padding: 1px 5px; border-radius: 4px; word-break: break-all; }
+    .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: #e7efec; color: #166554; }
+    .tag.warn { background: #fdf3e2; color: #9a6700; }
+    .tag.bad { background: #fdeceb; color: #b42318; }
+    .tag.good { background: #e6f4ea; color: #1e6b3a; }
+    .row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .row-actions button { font-size: 12px; padding: 5px 9px; }
+    #h-log { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; white-space: pre-wrap;
+      background: #0f2e28; color: #cde8df; border-radius: 10px; padding: 12px; max-height: 220px; overflow: auto; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+    a.dl { color: var(--accent); font-weight: 600; }
+  </style>
+</head>
+<body>
+<main style="max-width:1180px">
+  <header>
+    <a href="./index.html">← 反馈分析工作台</a>
+    <h1>前端故障 · 诊断移交协作台</h1>
+    <p>同一正式版本的默认构建与隐藏映射诊断构建：对外包只给资源摘要与问题定位（源码正文为 0），
+      私有诊断凭据本轮仅一份，按协作单授权实时校验，授权收回后旧签收不能恢复私件。</p>
+  </header>
+
+  <output id="status" aria-live="polite"></output>
+
+  <section class="panel" data-testid="release-panel">
+    <h2>发行记录与双构建关联</h2>
+    <div class="toolbar">
+      <label class="muted">发布号/版本
+        <input id="release-key" value="REL-2026-1208-01" style="min-width:220px" />
+      </label>
+      <button class="hbtn" data-testid="load-release" id="load-release">刷新发行记录</button>
+      <button class="hbtn secondary" id="reset-scenario">重置标准场景</button>
+      <span id="release-summary" class="muted"></span>
+    </div>
+    <div id="release-detail" class="muted">加载中…</div>
+  </section>
+
+  <section class="panel" style="margin-top:18px" data-testid="tickets-panel">
+    <h2>两份协作单（分别打包 / 导出）</h2>
+    <div class="toolbar">
+      <button class="hbtn" data-testid="arbitrate" id="arbitrate">发布服务仲裁（按领取顺序发唯一私凭据）</button>
+      <button class="hbtn secondary" id="reopen-all">回滚后重开两单</button>
+      <button class="hbtn danger" id="rollback">回滚到兼容发布 3.1.4</button>
+      <button class="hbtn secondary" id="refresh-tickets">刷新协作单</button>
+    </div>
+    <div style="overflow-x:auto">
+      <table class="htable" data-testid="tickets-table">
+        <thead>
+          <tr>
+            <th>协作单 / 流程</th><th>受众</th><th>状态 / 服务</th><th>可验授权</th>
+            <th>实际定位范围 / 补核</th><th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="tickets-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="two-col" style="margin-top:18px">
+    <section class="panel" data-testid="support-panel">
+      <h2>支持清单（每项独立受众）</h2>
+      <div class="toolbar">
+        <label class="muted">受众
+          <select id="support-audience">
+            <option value="">全部</option>
+            <option value="external">external 公开</option>
+            <option value="oem">oem 原厂</option>
+            <option value="maintenance">maintenance 维护</option>
+            <option value="private">private 私有</option>
+          </select>
+        </label>
+        <button class="hbtn secondary" id="refresh-support">刷新清单</button>
+        <button class="hbtn" id="export-external">导出对外协作包</button>
+      </div>
+      <div style="overflow-x:auto">
+        <table class="htable">
+          <thead><tr><th>时间</th><th>受众</th><th>类型</th><th>版本</th><th>摘要/下载</th></tr></thead>
+          <tbody id="support-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" data-testid="audit-panel">
+      <h2>交付与授权审计（回滚后可查版本）</h2>
+      <div class="toolbar">
+        <button class="hbtn secondary" id="refresh-audit">刷新审计</button>
+        <button class="hbtn secondary" id="integrity">零源码自检</button>
+      </div>
+      <div id="integrity-result" class="muted" style="margin-bottom:8px"></div>
+      <div id="h-log" data-testid="audit-log">加载中…</div>
+    </section>
+  </div>
+</main>
+<script type="module" src="./handoff.js"></script>
+</body>
+</html>

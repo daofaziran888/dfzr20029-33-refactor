@@ -81,3 +81,52 @@ npm run dev
 ## 工作台使用
 
 分类器在本机用带标签的反馈样本构建 TF-IDF 向量，按余弦相似度寻找邻近样本。样本不足或类别分数接近时转人工复核，复核记录会进入后续预测。无需模型密钥。
+
+## 前端故障诊断移交（对外协作包）
+
+前端故障需要外部协作时，内部诊断构建自带**含完整源码正文的隐藏映射**（标准场景固定 **14 个源码条目**），不能把全文直接交给接收方。`app/handoff/` 子系统在同一正式版本上用同一源码产出两套构建，并按受众生成隔离的协作包：
+
+- **默认构建**：只产出发布资源（`index.html` / JS / CSS）与 SHA-256 摘要，`sourcemap: false`。
+- **诊断构建**：开启隐藏映射（`hiddenMap: true`），`diagnostic-map.json` 含 14 个源码条目正文与堆栈→源码行映射，仅私有凭据可下载。
+- **对外协作包**（`external` / `projection`）：含 `MANIFEST.json`、资源摘要、故障定位与映射投影（只有路径/行号/摘要，**源码正文数量为 0**，递归扫描嵌套资料），以及兼容发布 `3.1.4` 的同一位置对照；包内同时打入默认构建产物供接收人复算摘要。
+- **私有诊断包**（`private`）：含完整隐藏映射与 `diagnostic/sources/` 下 14 个原文件，绑定唯一中标协作单。
+
+标准场景数据（首次启动自动播种，`POST /api/handoff/reset` 可重建）：
+
+| 发布号 | 正式版本 | 说明 |
+| --- | --- | --- |
+| `REL-2026-1208-01` | `3.2.0` | 故障发布，14 源码条目，故障点 `src/views/CheckoutView.vue` 的 `form.coupon.trim()` |
+| `REL-2026-1021-02` | `3.1.4` | 兼容发布，同一逻辑位置有 `(form.coupon || '').trim()` 兜底 |
+
+两份协作单各带可验内部授权：
+
+| 协作单 | 流程 / 受众 | 授权令牌 |
+| --- | --- | --- |
+| `COLLAB-OEM-20261208-01` | 原厂堆栈核查 / `oem` | `HAT-OEM-STACK-20261208-01` |
+| `COLLAB-MAINT-20261208-01` | 兼容位置对照 / `maintenance` | `HAT-MAINT-COMPAT-20261208-01` |
+
+### 接口（同一组路由挂载在 `/api/handoff`、`/api/collab`、`/api/diagnostic`，支持清单另挂 `/api/support`）
+
+- `GET /api/handoff/catalog`：场景与接口目录；`POST /api/handoff/reset`：重置标准场景；`GET /api/handoff/integrity`：零源码自检。
+- `GET/POST /api/handoff/releases`、`GET /api/handoff/releases/{key}`（`key` 可传发布号或版本，**严格解析，缺失返回 404，绝不跨版本充数**）。
+- `GET /api/handoff/releases/{key}/sources[?include_content=true]`、`GET .../sources/{entry_id}/content`：按版本找原文件。
+- `POST /api/handoff/releases/{key}/builds`：用同一源码重建默认+诊断构建；`GET .../builds`、`GET /api/handoff/builds/{id}?include_map=true`。
+- `POST /api/handoff/releases/{key}/claims`（body 带 `ticket_id` 与 `token`，或 `Authorization: Bearer ...`）：领取诊断槽位；`POST .../arbitrate`（别名 `/allocate`、`/slot/allocate`）：发布服务按领取顺序仲裁，**本轮配额 1，只发一份 `HCRED-*` 私有凭据**，先到单中标，其余单转为 `awaiting_countersign` 并自动取得公众投影。
+- `GET /api/handoff/releases/{key}/slot`：轮次、配额、中标单与全部领取记录。
+- `GET/POST /api/handoff/tickets`、`GET /api/handoff/tickets/{id}`（含授权/凭据/时间线）、`GET .../ranges`（实际取得的定位范围与继续补核方）。
+- `POST /api/handoff/tickets/{id}/stop|start|service`：停/恢复一侧服务；`.../rollback` 在发布级；`POST /api/handoff/releases/{key}/rollback`（可带 `to` 兼容发布号，目标必须存在）；`POST .../reopen` 或 `POST /tickets/{id}/reopen`：回滚后重开两单。
+- `POST /api/handoff/tickets/{id}/countersign`（候补签，不增发私凭据）、`.../continue`（登记继续补核）。
+- `GET/POST /api/handoff/authorizations`、`POST /api/handoff/authorizations/{id}/revoke`；`GET /api/handoff/claims`、`POST /api/handoff/claims/{id}/revoke`（撤领取权，私件归属仍锁定原中标单）。
+- `POST /api/handoff/deliveries`（别名 `POST /packages/export`）：按 `audience`（`external`/`oem`/`maintenance`/`private`）与 `ticket_id` 打包，**每次导出只含所选受众文件**，并回写 `GET /api/handoff/support-items`（别名 `/support-list`、`/api/support/items`）支持清单，每项带独立受众。
+- `GET /api/handoff/deliveries/{id}/download[?token=...]`、`GET /api/handoff/receipts/{receipt_token}/download`、`GET /api/handoff/package/download?release=&audience=&ticket_id=&token=`、`GET /api/handoff/releases/{key}/package`：下载 ZIP；响应头 `X-Source-Body-Count` 标明包内源码正文数。
+- `GET /api/handoff/audit`：交付、授权收回、拒绝下载、回滚、重开等审计，回滚后仍可查交付的具体版本与包摘要。
+
+### 授权与签收规则
+
+私有包下载在**请求时实时校验**：令牌可以是协作单授权令牌、中标凭据令牌或中断前的签收令牌；一旦授权被收回、领取权被撤或凭据失效，私有下载返回 `401/403`（`AUTH_REVOKED` / `CLAIM_REVOKED` / `CREDENTIAL_REVOKED` 等），旧签收不能恢复私有副本；公开包与既有公开持有人的读取范围不受影响。
+
+### 界面与测试
+
+- 静态协作台（Vite `public/` 直接提供，无需构建）：`http://127.0.0.1:5173/desk/handoff.html`，从 `/desk/index.html` 页头“诊断移交协作台”进入，可完成领取仲裁、分包下载、停服务、回滚、重开、撤权与审计查看。
+- 端到端场景测试：`cd backend && .venv/bin/pytest tests/test_handoff_flow.py -q`（使用独立临时 SQLite，不污染标准场景）。
+
